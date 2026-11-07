@@ -28,6 +28,8 @@
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
     <ProjectReference Include="..\MCBShare.Core\MCBShare.Core.csproj" />
+    <!-- WinUI pencereleri exe simgesini kendiliğinden almaz; başlık çubuğu için dosyadan yüklenir. -->
+    <Content Include="Assets\app.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -19,6 +19,9 @@ public sealed partial class SettingsWindow : Window
         InitializeComponent();
         Title = "MCBShare · " + Loc.T("Settings");
         AppWindow.Resize(new SizeInt32(720, 820));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico"));
+        // Varsayılan başlık çubuğu hep açık renktir; içerik gibi Windows'un açık/koyu ayarını izlemesi için.
+        AppWindow.TitleBar.PreferredTheme = Microsoft.UI.Windowing.TitleBarTheme.UseDefaultAppMode;
 
         GeneralTitle.Text = Loc.T("General");
         FolderLabel.Text = Loc.T("ReceiveFolder");
