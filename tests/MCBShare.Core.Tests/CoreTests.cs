@@ -476,8 +476,10 @@ public sealed class ServerTests : IAsyncLifetime
         var (device, key) = _core.Devices.Register("Kisayol", isShortcut: true);
         Assert.True(device.IsShortcut);
         // Yerel ağı olmayan makinede (ör. CI) BaseUrl yoktur.
-        var expected = _core.BaseUrl is { } url ? $"{url}/shortcut#key={Uri.EscapeDataString(key)}" : null;
-        Assert.Equal(expected, _core.ShortcutSetupUrl(key));
+        if (_core.BaseUrl is { } url)
+            Assert.StartsWith($"{url}/shortcut#key={Uri.EscapeDataString(key)}", _core.ShortcutSetupUrl(key));
+        else
+            Assert.Null(_core.ShortcutSetupUrl(key));
     }
 
     [Fact]
@@ -608,6 +610,151 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal("", clipboard.Latest().Text);
         Assert.Null(clipboard.Latest().At);
     }
+
+    [Fact]
+    public async Task Offered_share_reaches_only_the_target_device()
+    {
+        var file = Path.Combine(_root, "rapor.pdf");
+        File.WriteAllText(file, "icerik");
+        var (other, otherKey) = _core.Devices.Register("Diğer telefon");
+        using var otherHttp = new HttpClient { BaseAddress = _http.BaseAddress };
+        otherHttp.DefaultRequestHeaders.Add("X-MCB-Key", otherKey);
+        var seen = new List<string>();
+        _core.Shares.OfferSeen += (_, name) => seen.Add(name);
+        var share = _core.Shares.Create([file]);
+
+        Assert.Equal(0, await OfferCount(otherHttp));
+        Assert.True(_core.Shares.OfferTo(share.Code, other.Id));
+        Assert.Equal(0, await OfferCount(_http));
+        Assert.Equal(1, await OfferCount(otherHttp));
+        Assert.Equal(1, await OfferCount(otherHttp));
+        Assert.Equal(["Diğer telefon"], seen);
+
+        _core.Shares.Cancel(share.Code);
+        Assert.Equal(0, await OfferCount(otherHttp));
+        Assert.False(_core.Shares.OfferTo(share.Code, other.Id));
+    }
+
+    [Fact]
+    public async Task Offers_require_a_key()
+    {
+        using var anon = new HttpClient { BaseAddress = _http.BaseAddress };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/shares")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Folder_is_shared_as_zip_and_removed_when_the_share_ends()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "Tatil 2026")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "alt"));
+        File.WriteAllText(Path.Combine(folder, "alt", "ığüş.txt"), "merhaba");
+        var single = Path.Combine(_root, "tek.txt");
+        File.WriteAllText(single, "tek");
+
+        var prepared = await PreparedShare.CreateAsync([folder, single], _core.OutboxFolder);
+        var share = _core.Shares.Create(prepared);
+        Assert.Equal(["Tatil 2026.zip", "tek.txt"], share.Files.Select(f => f.Name));
+
+        using (var zip = new System.IO.Compression.ZipArchive(await _http.GetStreamAsync($"/d/{share.Code}/0")))
+        {
+            var entry = Assert.Single(zip.Entries, e => e.Name.Length > 0);
+            Assert.Equal("Tatil 2026/alt/ığüş.txt", entry.FullName);
+        }
+
+        _core.Shares.Cancel(share.Code);
+        await WaitUntil(() => Task.FromResult(!File.Exists(share.Files[0].Path)));
+        Assert.True(File.Exists(single));
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task Unreadable_folder_leaves_no_partial_zip()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "kilitli")).FullName;
+        using var locked = new FileStream(Path.Combine(folder, "a.bin"), FileMode.Create, FileAccess.Write, FileShare.None);
+        await Assert.ThrowsAsync<IOException>(() => PreparedShare.CreateAsync([folder], _core.OutboxFolder));
+        Assert.Empty(Directory.GetDirectories(_core.OutboxFolder));
+    }
+
+    [Fact]
+    public async Task Form_upload_from_http_shortcuts_saves_every_file()
+    {
+        // HTTP Shortcuts'ın yazdığı gövdenin aynısı: baştaki boş satır ve ham UTF-8 dosya adları dahil.
+        const string boundary = "----53014704754052338";
+        var body = "\r\n"
+            + $"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file[]\"; filename=\"Işık şöleni.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nbir\r\n1"
+            + $"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file[]\"; filename=\"iki.txt\"\r\nContent-Type: text/plain\r\n\r\niki"
+            + $"\r\n--{boundary}--\r\n";
+        var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+        content.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=" + boundary);
+
+        (await _http.PostAsync("/upload", content)).EnsureSuccessStatusCode();
+        Assert.Equal("bir\r\n1", File.ReadAllText(Path.Combine(Inbox, "Işık şöleni.jpg")));
+        Assert.Equal("iki", File.ReadAllText(Path.Combine(Inbox, "iki.txt")));
+    }
+
+    [Fact]
+    public async Task Interrupted_form_upload_leaves_no_partial_file()
+    {
+        var content = new ByteArrayContent(Encoding.UTF8.GetBytes(
+            "--sinir\r\nContent-Disposition: form-data; name=\"file\"; filename=\"yarim.txt\"\r\n\r\nyarım"));
+        content.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=sinir");
+        try { Assert.False((await _http.PostAsync("/upload", content)).IsSuccessStatusCode); }
+        catch (HttpRequestException) { }
+        Assert.False(File.Exists(Path.Combine(Inbox, "yarim.txt")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(Inbox, ".parts")));
+    }
+
+    [Fact]
+    public async Task Android_setup_gives_the_key_only_for_a_live_code()
+    {
+        using var anon = new HttpClient { BaseAddress = _http.BaseAddress };
+        Assert.Contains("http-shortcuts://import", await anon.GetStringAsync("/android"));
+
+        var code = _core.AndroidSetup.Create("gizli-anahtar", "MCBShare", "tamam");
+        var import = await anon.GetFromJsonAsync<JsonElement>("/android/" + code);
+        var shortcut = import.GetProperty("categories")[0].GetProperty("shortcuts")[0];
+        Assert.Equal("gizli-anahtar", shortcut.GetProperty("headers")[0].GetProperty("value").GetString());
+        Assert.Equal(new Uri(_http.BaseAddress!, "/upload").ToString(), shortcut.GetProperty("url").GetString());
+        Assert.Equal(HttpStatusCode.Gone, (await anon.GetAsync("/android/yanlis-kod")).StatusCode);
+
+        var time = new FakeTimeProvider();
+        var setup = new AndroidSetup(time);
+        var old = setup.Create("k", "a", "b");
+        time.Advance(AndroidSetup.Lifetime);
+        Assert.Null(setup.BuildImport(old, "pc:8765"));
+    }
+
+    [Fact]
+    public async Task Search_finds_files_by_name_or_device_regardless_of_turkish_i()
+    {
+        await _http.PostAsync("/upload?name=IMG_2041.jpg", new ByteArrayContent([1]));
+        await _http.PostAsync("/upload?name=ISPANAK.txt", new ByteArrayContent([2, 2]));
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("tr-TR");
+            Assert.Equal("IMG_2041.jpg", Assert.Single(_core.History.Search("img")).Name);
+            Assert.Equal("ISPANAK.txt", Assert.Single(_core.History.Search("ıspanak")).Name);
+            Assert.Equal("IMG_2041.jpg", Assert.Single(_core.History.Search("iphone 2041")).Name);
+            Assert.Equal(2, _core.History.Search(" ").Count);
+            Assert.Empty(_core.History.Search("yok"));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Theory]
+    [InlineData("DESKTOP-A1", "desktop-a1.local")]
+    [InlineData("Mehmet'in PC", null)]
+    [InlineData("", null)]
+    public void Local_name_is_used_only_when_it_is_a_valid_host(string hostName, string? expected) =>
+        Assert.Equal(expected, NetworkAddresses.ToLocalName(hostName));
+
+    private static async Task<int> OfferCount(HttpClient http) =>
+        (await http.GetFromJsonAsync<JsonElement>("/api/shares")).GetProperty("shares").GetArrayLength();
 
     [Fact]
     public async Task Server_follows_trusted_network()

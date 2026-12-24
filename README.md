@@ -35,7 +35,7 @@ Telefona uygulama kurmanız gerekmez. PC'deki MCBShare, yerel ağda küçük bir
 
 ### 📱 → 💻 Telefondan PC'ye
 - **Tarayıcıdan gönderim:** Telefonda MCBShare sayfasını açın, dosyaları seçin, gönderin. iPhone ve Android'de çalışır.
-- **Paylaş menüsünden gönderim (iPhone):** Hazır iOS Kısayolu ile Fotoğraflar'da veya Dosyalar'da "Paylaş"a dokunup MCBShare'i seçmeniz yeter.
+- **Paylaş menüsünden gönderim (isteğe bağlı):** Fotoğraf veya dosyada "Paylaş"a dokunup gönderin. iPhone'da hazır bir iOS Kısayolu, Android'de ücretsiz HTTP Shortcuts uygulaması kullanılır.
 - **Büyük dosyalar ve kopan bağlantılar:** Dosyalar parça parça gönderilir. Bağlantı koparsa aktarım kaldığı yerden devam eder.
 - **Toplu gönderim:** Birden çok dosyayı tek seferde seçebilirsiniz. PC'deki aktarım kutusu ilerlemeyi "3/10 alınıyor" şeklinde gösterir.
 - **Aynı dosyayı iki kez kaydetmez:** İçeriği aynı olan dosya yeniden gelirse yeni kopya oluşturulmaz.
@@ -43,7 +43,10 @@ Telefona uygulama kurmanız gerekmez. PC'deki MCBShare, yerel ağda küçük bir
 - **Tarihe göre klasörleme:** Gelen dosyalar çekim tarihine göre alt klasörlere ayrılabilir. EXIF bilgisi varsa o kullanılır.
 
 ### 💻 → 📱 PC'den telefona
-- **Sürükle, bırak, okut:** Dosyaları MCBShare paneline sürükleyin. Çıkan QR kodunu telefon kamerasıyla okutup indirin.
+- **Sürükle, bırak, gönder:** Dosyaları MCBShare paneline sürükleyin, **Telefona gönder**'e basıp telefonu seçin. Dosyalar o telefondaki açık MCBShare sayfasında belirir.
+- **QR ile:** Eşleşmemiş bir telefon da çıkan QR kodunu kamerasıyla okutup indirebilir.
+- **Klasörler:** Klasör bırakırsanız zip olarak gönderilir.
+- **Gezgin'den:** Dosyaya sağ tıklayıp **Gönder → MCBShare**'i seçin. Windows 11'de önce **Diğer seçenekleri göster**'e basın.
 - **Kısa ömürlü paylaşımlar:** Paylaşım bağlantısı 15 dakika geçerlidir. İndirme bitince 1 dakika içinde kendiliğinden kapanır.
 
 ### 📋 Metin ve pano
@@ -52,7 +55,7 @@ Telefona uygulama kurmanız gerekmez. PC'deki MCBShare, yerel ağda küçük bir
 - **QR ile metin:** Ağ gerektirmeden, metni doğrudan QR kodunun içine koyarak gösterir.
 
 ### 🪟 Windows ile uyumlu
-- **Tepside sessizce çalışır:** Simgeye tıklayınca son gelen dosyaların listesi açılır.
+- **Tepside sessizce çalışır:** Simgeye tıklayınca son gelen dosyaların listesi açılır. Dosya veya cihaz adına göre arayabilirsiniz.
 - **Aktarım kutusu:** Dosya gelirken ana ekranın altında küçük bir kutu açılır. Önizleme, ilerleme ve **Kopyala** düğmesi vardır. Kutuya tıklamak dosyayı açar.
 - **Rahatsız etmez:** Tam ekran uygulama veya sunum sırasında aktarım kutusu çıkmaz.
 - **Windows ile başlar** ve **kendini otomatik günceller.** Güncellemeler siz uygulamayı kullanmıyorken kurulur.
@@ -85,16 +88,25 @@ Kurulum olmadan denemek isterseniz [sürümler sayfasındaki](https://github.com
 3. **Telefon bağla**'ya basın. Çıkan QR kodunu telefon kamerasıyla okutun, cihaza bir ad verin.
 4. Açılan sayfayı telefonda ana ekrana ekleyin. Bir sonraki sefer tek dokunuşla açılır.
 
+Telefon destekliyorsa sayfa PC'nin adıyla (ör. `masam.local`) açılır; böylece PC'nin IP adresi değişse de çalışmayı sürdürür. Daha önce ana ekrana eklediğiniz sayfa eski adresi kullanır; değiştirmek için yeniden eşleştirip ekleyin.
+
 ### iPhone'da Paylaş menüsü (isteğe bağlı)
-1. PC'de **Ayarlar → iOS Kısayolu kurulumu → Kurulumu iPhone'da aç**'a basın.
+1. PC'de **Ayarlar → Paylaş menüsü kurulumu → Kurulumu iPhone'da aç**'a basın.
 2. QR kodunu iPhone ile okutun.
 3. Açılan sayfadaki 4 adımı izleyin: adresi kopyalayın, kısayolu ekleyin, anahtarı yapıştırın, deneyin.
 
 Bundan sonra fotoğraf veya dosya paylaşırken menüden MCBShare'i seçmeniz yeterli.
 
+### Android'de Paylaş menüsü (isteğe bağlı)
+1. PC'de **Ayarlar → Paylaş menüsü kurulumu → Kurulumu Android'de aç**'a basın.
+2. QR kodunu telefonla okutun.
+3. Açılan sayfadaki adımlarla [HTTP Shortcuts](https://play.google.com/store/apps/details?id=ch.rmy.android.http_shortcuts) uygulamasını kurun ve **MCBShare'i ekle**'ye dokunun.
+
+Bundan sonra paylaşırken menüden HTTP Shortcuts'ı seçin.
+
 ### Ayarlar
 - **Kayıt klasörü:** Gelen dosyaların kaydedileceği yer.
-- **Davranış:** Windows ile başlat, aktarım kutusunu göster, HEIC → JPG, tarihe göre klasörle, aynı dosyayı tekrar kaydetme.
+- **Davranış:** Windows ile başlat, aktarım kutusunu göster, HEIC → JPG, tarihe göre klasörle, aynı dosyayı tekrar kaydetme, Gezgin'in "Gönder" menüsünde göster.
 - **Temizleme süresi:** Liste ve giden kutusu kaç gün sonra temizlenir.
 - **Güvenilir ağlar ve cihazlar:** Eklenmiş ağları ve telefonları buradan görüp kaldırabilirsiniz.
 - **Dil:** Türkçe, İngilizce veya Windows'un dili.
@@ -151,22 +163,22 @@ Debug derlemesinde kullanılan ortam değişkenleri:
 Önce etiketi oluşturun:
 
 ```bash
-git tag v0.1.6
+git tag v0.1.7
 ```
 
 Sonra etiketi gönderin:
 
 ```bash
-git push origin v0.1.6
+git push origin v0.1.7
 ```
 
 Kurulu uygulamalar yeni sürümü açılıştan 1 dakika sonra ve sonra 6 saatte bir denetler. Bulunan sürüm indirilir; panel ve ayarlar kapalıyken ve sürmekte olan bir aktarım yokken kurulur. Ardından uygulama yeniden başlar.
 
 ## Yol haritası
-- Windows 11 sağ tık menüsünde "MCBShare ile gönder". Hazırlık olarak `MCBShare.exe --share <dosyalar>` komutu, çalışan uygulamaya iletiliyor.
+- Windows 11'in yeni sağ tık menüsünde doğrudan "MCBShare ile gönder"
 - Microsoft Store (MSIX) sürümü
-- Android için HTTP Shortcuts ayar dosyası
-- PC'yi IP adresi yerine adıyla bulmak için mDNS
+- Şifreli aktarım
+- İmzalı kurulum paketi
 
 ## Lisans
 

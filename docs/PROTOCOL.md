@@ -18,7 +18,8 @@ loglara URL olarak gitmez.
 { "token": "<eşleşme kodu>", "name": "Ayşe'nin iPhone'u" }
 ```
 
-`200 { "deviceId": "...", "name": "...", "key": "..." }`. Yanlış token: `401 bad_token`.
+`200 { "deviceId": "...", "name": "...", "key": "...", "host": "masam.local" }`. `host`, PC'nin mDNS adıdır; ad geçerli
+bir host adı değilse `null` olur. Sayfa bu adı dener, telefon çözebiliyorsa `http://<host>:8765/#k=<anahtar>` adresine geçer. Yanlış token: `401 bad_token`.
 
 ### `GET /api/me`
 
@@ -45,6 +46,9 @@ Yanıtlar:
 - Dosya bitti: `200 { "complete": true, "offset": N, "name": "foto (1).jpg", "duplicate": false }`
 - `duplicate: true`: aynı içerik zaten alınmış, yeni kopya oluşturulmadı.
 
+Gövde `multipart/form-data` ise (HTTP Shortcuts) formdaki her dosya ayrı kaydedilir, sorgu parametreleri kullanılmaz:
+`200 { "complete": true, "names": ["a.jpg", "b.jpg"] }`. Aktarım yarıda kesilirse biten dosyalar kalır.
+
 ### `GET /upload/status?id=<id>`
 
 `200 { "offset": N }`. Bağlantı koptuysa istemci buradan öğrendiği konumdan devam eder.
@@ -55,6 +59,12 @@ Paylaşım kodu anahtar yerine geçer; bu uç noktalar `X-MCB-Key` istemez.
 
 - `GET /d/<kod>`: tek dosyada indirme, çok dosyada indirme listesi sayfası.
 - `GET /d/<kod>/<sıra>`: listedeki dosya (0'dan başlar). `Range` desteklenir.
+
+- `GET /api/shares` (`X-MCB-Key` ister): PC'de bu cihaza gönderilen paylaşımlar,
+  `{ "shares": [{ "code": "...", "files": [{ "name": "a.pdf", "size": 123 }] }] }`. Sayfa açıkken 3 saniyede bir sorar;
+  dosyalar yukarıdaki `/d/<kod>/<sıra>` adresinden iner.
+
+Klasörler giden kutusunda zip yapılır; paylaşım bitince zip silinir.
 
 Kod oluşturulduktan 15 dakika sonra, indirme başladıysa başlangıçtan 5 dakika sonra, tüm dosyalar baştan sona okunduysa 1 dakika sonra ölür. Ölü kod: `410`.
 Başlamış bir indirme kod ölünce kesilmez.
@@ -67,7 +77,13 @@ Başlamış bir indirme kod ölünce kesilmez.
 
 ## iOS Kısayolu kurulumu
 
-- `GET /shortcut#key=<anahtar>`: adım adım kurulum sayfası. Anahtar `#` kısmındadır, sunucuya gitmez.
+- `GET /shortcut#key=<anahtar>&name=<pc-adı>.local`: adım adım kurulum sayfası. Anahtar `#` kısmındadır, sunucuya gitmez.
+
+## Android kurulumu (HTTP Shortcuts)
+
+- `GET /android#code=<kod>&name=<pc-adı>.local`: kurulum sayfası.
+- `GET /android/<kod>`: HTTP Shortcuts'ın içe aktardığı JSON. Ayarı uygulamanın kendisi indirdiği için anahtar yerine
+  15 dakika geçerli bir kod kullanılır; yanıt cihaz anahtarını içerir. Geçersiz kod: `410`.
 
 ## Tanılama
 
@@ -88,7 +104,7 @@ En fazla 500 karakter saklanır.
 | 404 | `not_found` | Böyle bir kod veya dosya yok |
 | 409 | `offset_mismatch` | `offset` sunucudakiyle uyuşmuyor; yanıtta `offset` alanı doğrusunu verir |
 | 409 | `upload_busy` | Bu yükleme başka bir bağlantıda sürüyor |
-| 410 | `expired` | Paylaşım kodunun süresi doldu |
+| 410 | `expired` | Paylaşım veya kurulum kodunun süresi doldu |
 | 413 | `too_large` | Metin 1 MB'tan büyük |
 | 429 | `too_many_attempts` | Çok fazla başarısız deneme; bir dakika bekleyin |
 | 500 | `internal_error` | Beklenmeyen hata. Gelen baytlar `.part` olarak saklanır; aynı `id` ile yeniden denenebilir. |

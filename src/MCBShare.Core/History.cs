@@ -22,6 +22,7 @@ public sealed class HistoryFile
 public sealed class ShareHistory
 {
     public const int PanelCount = 20;
+    private const int SearchCount = 100;
 
     private readonly JsonStore<HistoryFile> _store;
     private readonly TimeProvider _time;
@@ -48,6 +49,25 @@ public sealed class ShareHistory
                 .ToList();
         }
     }
+
+    /// <summary>Bütün kayıtlarda dosya ve cihaz adına göre arar. Boş sorgu son dosyaları verir.</summary>
+    public IReadOnlyList<HistoryItem> Search(string query)
+    {
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0) return Recent();
+        List<HistoryItem> matches;
+        lock (_lock)
+        {
+            matches = _items.Where(i => words.All(w => Matches(i.Name, w) || Matches(i.DeviceName, w)))
+                .OrderByDescending(i => i.ReceivedAt)
+                .ToList();
+        }
+        return matches.Where(i => File.Exists(i.Path)).Take(SearchCount).ToList();
+    }
+
+    /// <summary>Türkçede "I" ile "i" eş sayılmaz; "img" yazan "IMG_1.jpg"yi de bulabilsin diye iki kural da denenir.</summary>
+    private static bool Matches(string text, string word) =>
+        text.Contains(word, StringComparison.OrdinalIgnoreCase) || text.Contains(word, StringComparison.CurrentCultureIgnoreCase);
 
     public void Add(HistoryItem item)
     {

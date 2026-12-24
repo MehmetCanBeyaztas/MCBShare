@@ -9,6 +9,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="MetadataExtractor" Version="2.8.1" />
+    <InternalsVisibleTo Include="MCBShare.Core.Tests" />
     <EmbeddedResource Include="Web\**\*" LogicalName="web/%(Filename)%(Extension)" />
   </ItemGroup>
 

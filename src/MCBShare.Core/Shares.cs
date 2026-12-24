@@ -1,3 +1,5 @@
+using System.IO.Compression;
+
 namespace MCBShare.Core;
 
 public enum ShareState { WaitingForPhone, Downloading, Downloaded, Expired, Cancelled }
@@ -13,6 +15,60 @@ public sealed record ShareSnapshot(
     long TotalBytes)
 {
     public double Progress => TotalBytes == 0 ? 1 : (double)BytesSent / TotalBytes;
+}
+
+/// <summary>Paylaşıma hazır dosyalar. Geçici klasörler paylaşım bitince silinir.</summary>
+public sealed record PreparedShare(IReadOnlyList<string> Files, IReadOnlyList<string> TempFolders)
+{
+    private const string TempPrefix = "zip-";
+
+    /// <summary>Klasörleri zip'e çevirir, dosyaları olduğu gibi bırakır. Klasördeki bir dosya okunamazsa eksik zip yerine hata verir.</summary>
+    public static async Task<PreparedShare> CreateAsync(IEnumerable<string> paths, string outboxFolder)
+    {
+        var files = new List<string>();
+        var temp = new List<string>();
+        try
+        {
+            foreach (var path in paths)
+            {
+                if (!Directory.Exists(path))
+                {
+                    files.Add(path);
+                    continue;
+                }
+                var folder = Path.Combine(outboxFolder, TempPrefix + Secrets.NewCode(12));
+                Directory.CreateDirectory(folder);
+                temp.Add(folder);
+                var name = FileNames.Sanitize(new DirectoryInfo(path).Name);
+                var zip = Path.Combine(folder, name + ".zip");
+                await Task.Run(() => ZipFile.CreateFromDirectory(path, zip, CompressionLevel.Fastest, includeBaseDirectory: true));
+                files.Add(zip);
+            }
+        }
+        catch
+        {
+            DeleteFolders(temp);
+            throw;
+        }
+        return new PreparedShare(files, temp);
+    }
+
+    internal static void DeleteFolders(IEnumerable<string> folders)
+    {
+        foreach (var folder in folders)
+        {
+            try { Directory.Delete(folder, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Uygulama paylaşım sürerken kapandıysa geride kalan zip'leri siler.</summary>
+    internal static void DeleteLeftovers(string outboxFolder, DateTime olderThanUtc)
+    {
+        if (!Directory.Exists(outboxFolder)) return;
+        DeleteFolders(Directory.GetDirectories(outboxFolder, TempPrefix + "*")
+            .Where(d => Directory.GetLastWriteTimeUtc(d) < olderThanUtc));
+    }
 }
 
 /// <summary>PC'den telefona paylaşım kodlarını ve ömürlerini yönetir.</summary>
@@ -37,15 +93,20 @@ public sealed class ShareService
 
     public event Action<ShareSnapshot>? ShareChanged;
 
-    public ShareSnapshot Create(IEnumerable<string> paths)
+    /// <summary>Hedef telefonun sayfası paylaşımı ilk kez aldığında kod ve cihaz adıyla tetiklenir.</summary>
+    public event Action<string, string>? OfferSeen;
+
+    public ShareSnapshot Create(IEnumerable<string> paths) => Create(new PreparedShare(paths.ToList(), []));
+
+    public ShareSnapshot Create(PreparedShare prepared)
     {
-        var files = paths.Where(File.Exists)
+        var files = prepared.Files.Where(File.Exists)
             .Select(p => new FileInfo(p))
             .Select(i => new ShareFile(i.FullName, i.Name, i.Length))
             .ToList();
-        if (files.Count == 0) throw new ArgumentException("No files to share", nameof(paths));
+        if (files.Count == 0) throw new ArgumentException("No files to share", nameof(prepared));
 
-        var share = new Share(Secrets.NewCode(8), files, _time.GetUtcNow() + WaitLifetime);
+        var share = new Share(Secrets.NewCode(8), files, prepared.TempFolders, _time.GetUtcNow() + WaitLifetime);
         lock (_lock)
         {
             _shares[share.Code] = share;
@@ -55,6 +116,40 @@ public sealed class ShareService
         var snapshot = share.Snapshot();
         ShareChanged?.Invoke(snapshot);
         return snapshot;
+    }
+
+    /// <summary>Paylaşımı verilen telefonun açık sayfasında da gösterir. QR kodu çalışmayı sürdürür.</summary>
+    public bool OfferTo(string code, string deviceId)
+    {
+        lock (_lock)
+        {
+            if (!_shares.TryGetValue(code, out var share)) return false;
+            share.TargetId = deviceId;
+            share.OfferSeen = false;
+            return true;
+        }
+    }
+
+    internal IReadOnlyList<ShareSnapshot> OffersFor(string deviceId, string deviceName)
+    {
+        List<ShareSnapshot> offers;
+        List<string> firstSeen = [];
+        lock (_lock)
+        {
+            var shares = _shares.Values.Where(s => s.TargetId == deviceId).ToList();
+            foreach (var share in shares.Where(s => !s.OfferSeen))
+            {
+                share.OfferSeen = true;
+                firstSeen.Add(share.Code);
+            }
+            offers = shares.Select(s => s.Snapshot()).ToList();
+        }
+        foreach (var code in firstSeen)
+        {
+            _log.Info($"Share shown on {deviceName}");
+            OfferSeen?.Invoke(code, deviceName);
+        }
+        return offers;
     }
 
     public void Cancel(string code) => End(code, ShareState.Cancelled);
@@ -119,6 +214,7 @@ public sealed class ShareService
     private void End(string code, ShareState state)
     {
         ShareSnapshot snapshot;
+        IReadOnlyList<string> tempFolders;
         lock (_lock)
         {
             if (!_shares.Remove(code, out var share)) return;
@@ -126,13 +222,19 @@ public sealed class ShareService
             if (state != ShareState.Expired || share.State != ShareState.Downloaded) share.State = state;
             state = share.State;
             snapshot = share.Snapshot();
+            tempFolders = share.TempFolders;
         }
+        // Süren indirme dosyayı FileShare.Delete ile açtığı için silme onu kesmez.
+        PreparedShare.DeleteFolders(tempFolders);
         _log.Info($"Share ended: {state}");
         ShareChanged?.Invoke(snapshot);
     }
 
-    private sealed class Share(string code, List<ShareFile> files, DateTimeOffset expiresAt)
+    private sealed class Share(string code, List<ShareFile> files, IReadOnlyList<string> tempFolders, DateTimeOffset expiresAt)
     {
+        public IReadOnlyList<string> TempFolders { get; } = tempFolders;
+        public string? TargetId { get; set; }
+        public bool OfferSeen { get; set; }
         public string Code { get; } = code;
         public List<ShareFile> Files { get; } = files;
         public ShareState State { get; set; } = ShareState.WaitingForPhone;

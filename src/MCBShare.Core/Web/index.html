@@ -34,6 +34,10 @@ progress{width:100%;height:4px;margin-top:8px;accent-color:var(--accent);display
 .incoming{margin:0 0 12px;outline:2px solid var(--accent)}
 .incoming textarea{background:var(--bg);margin:8px 0 10px}
 .incoming button.quiet{background:var(--bg)}
+.file{display:flex;align-items:center;gap:12px;padding:10px 0 4px;color:var(--text);text-decoration:none}
+.file .name{flex:1;min-width:0}
+.file small{color:var(--muted);display:block}
+.file .get{color:var(--accent);font-weight:600;white-space:nowrap}
 .open{display:block;text-align:center;color:var(--accent);padding:12px 0 2px;overflow-wrap:anywhere}
 [hidden]{display:none!important}
 </style>
@@ -52,6 +56,10 @@ progress{width:100%;height:4px;margin-top:8px;accent-color:var(--accent);display
   <section id="noKey" hidden><p id="noKeyText"></p></section>
 
   <section id="app" hidden>
+    <div class="row incoming" id="offers" hidden>
+      <div class="state" id="offersLabel"></div>
+      <div id="offerList"></div>
+    </div>
     <label class="pick" for="files" id="pickLabel"></label>
     <input type="file" id="files" multiple>
     <div class="state" id="keepOpen" hidden></div>
@@ -72,6 +80,7 @@ progress{width:100%;height:4px;margin-top:8px;accent-color:var(--accent);display
     <div class="state" id="clipState"></div>
   </section>
 </main>
+<script src="/net.js"></script>
 <script>
 const tr = (navigator.language || '').toLowerCase().startsWith('tr');
 const T = tr ? {
@@ -82,7 +91,8 @@ const T = tr ? {
   keepOpen: 'Gönderim bitene kadar bu sayfayı açık tutun; telefon kilitlenirse aktarım duraklar.',
   preparing: 'Hazırlanıyor…', waiting: 'Sırada', retry: 'Bağlantı koptu, yeniden deneniyor…', done: 'PC\'ye gönderildi ✓', dup: 'Zaten PC\'de ✓',
   full: 'PC\'de yeterli yer yok', failed: 'Gönderilemedi', clip: 'Pano', clipPh: 'Metin veya link', clipSend: 'PC\'ye gönder', clipGet: 'PC\'den al',
-  clipSent: 'Gönderildi ✓', incoming: 'PC\'den metin', copy: 'Kopyala', copied: 'Kopyalandı ✓', copyManual: 'Seçili, basılı tutup kopyalayın', close: 'Kapat', open: 'Linki aç'
+  clipSent: 'Gönderildi ✓', incoming: 'PC\'den metin', copy: 'Kopyala', copied: 'Kopyalandı ✓', copyManual: 'Seçili, basılı tutup kopyalayın', close: 'Kapat', open: 'Linki aç',
+  offers: 'PC\'den dosya', get: 'İndir', got: 'Yeniden indir'
 } : {
   sub: 'Send files to your PC', namePh: 'Device name', pair: 'Connect this phone', pick: 'Choose files',
   noKey: 'This phone isn\'t connected yet. Scan the pairing QR code in the MCBShare panel on your PC.',
@@ -91,7 +101,8 @@ const T = tr ? {
   keepOpen: 'Keep this page open until sending finishes; locking the phone pauses the transfer.',
   preparing: 'Preparing…', waiting: 'Waiting', retry: 'Connection lost, retrying…', done: 'Sent to PC ✓', dup: 'Already on PC ✓',
   full: 'Not enough space on the PC', failed: 'Couldn\'t send', clip: 'Clipboard', clipPh: 'Text or link', clipSend: 'Send to PC', clipGet: 'Get from PC',
-  clipSent: 'Sent ✓', incoming: 'Text from PC', copy: 'Copy', copied: 'Copied ✓', copyManual: 'Selected, press and hold to copy', close: 'Close', open: 'Open link'
+  clipSent: 'Sent ✓', incoming: 'Text from PC', copy: 'Copy', copied: 'Copied ✓', copyManual: 'Selected, press and hold to copy', close: 'Close', open: 'Open link',
+  offers: 'Files from PC', get: 'Download', got: 'Download again'
 };
 
 const CHUNK = 8 * 1024 * 1024;
@@ -109,6 +120,7 @@ $('clipTitle').textContent = T.clip;
 $('clip').placeholder = T.clipPh;
 $('clipSend').textContent = T.clipSend;
 $('incomingLabel').textContent = T.incoming;
+$('offersLabel').textContent = T.offers;
 $('incomingCopy').textContent = T.copy;
 $('incomingClose').textContent = T.close;
 $('incomingOpen').textContent = T.open;
@@ -158,8 +170,12 @@ $('pairBtn').onclick = async () => {
       body: JSON.stringify({ token: pairToken, name: $('deviceName').value })
     });
     if (!r.ok) { banner(T.badToken); return; }
-    useKey((await r.json()).key);
-    pollText();
+    const body = await r.json();
+    // Sayfa ana ekrana PC'nin adıyla eklenirse IP değişince de açılır. Anahtar # ile taşınır, yeni adresin deposu boştur.
+    const host = await bestHost(body.host);
+    if (host !== location.host) { location.replace(`http://${host}/#k=${encodeURIComponent(body.key)}`); return; }
+    useKey(body.key);
+    poll();
   } catch { banner(T.offline); }
   finally { $('pairBtn').disabled = false; }
 };
@@ -378,8 +394,55 @@ $('incomingClose').onclick = () => {
   $('incoming').hidden = true;
 };
 
-setInterval(pollText, 3000);
-document.addEventListener('visibilitychange', pollText);
+function formatSize(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (bytes >= 1024 && i < 3) { bytes /= 1024; i++; }
+  return (i ? bytes.toFixed(1) : bytes) + ' ' + units[i];
+}
+
+const opened = new Set();
+let shownOffers = '';
+
+async function pollOffers() {
+  if (!key || document.hidden) return;
+  try {
+    const r = await fetch('/api/shares', { headers: { 'X-MCB-Key': key } });
+    if (!r.ok) return;
+    const { shares } = await r.json();
+    // Liste değişmediyse dokunulmaz; yoksa tam basarken bağlantı yenilenip dokunuş kaybolur.
+    const state = JSON.stringify(shares);
+    if (state === shownOffers) return;
+    shownOffers = state;
+    $('offers').hidden = shares.length === 0;
+    $('offerList').replaceChildren(...shares.flatMap(s => s.files.map((f, i) => offerRow(`/d/${s.code}/${i}`, f))));
+  } catch {
+    // Sonraki turda yeniden denenir.
+  }
+}
+
+function offerRow(url, f) {
+  const a = document.createElement('a');
+  a.className = 'file';
+  a.href = url;
+  a.download = f.name;
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = f.name;
+  const size = document.createElement('small');
+  size.textContent = formatSize(f.size);
+  name.append(size);
+  const get = document.createElement('span');
+  get.className = 'get';
+  get.textContent = opened.has(url) ? T.got : T.get;
+  a.append(name, get);
+  a.onclick = () => { opened.add(url); get.textContent = T.got; };
+  return a;
+}
+
+function poll() { pollText(); pollOffers(); }
+setInterval(poll, 3000);
+document.addEventListener('visibilitychange', poll);
 
 init();
 </script>

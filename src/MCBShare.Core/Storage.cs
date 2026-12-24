@@ -14,6 +14,7 @@ public sealed class AppSettings
     public bool ConvertHeicToJpg { get; set; }
     public bool OrganizeByDate { get; set; }
     public bool SkipDuplicates { get; set; } = true;
+    public bool ShowInSendToMenu { get; set; } = true;
     public int RetentionDays { get; set; } = 30;
     public string Language { get; set; } = "";
 }

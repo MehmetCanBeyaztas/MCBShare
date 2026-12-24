@@ -12,7 +12,7 @@ public sealed partial class SettingsWindow : Window
 {
     private readonly MCBShareCore _core = App.Current.Core;
     private bool _loading = true;
-    private string? _shortcutKey;
+    private string? _shortcutKey, _androidKey;
 
     public SettingsWindow()
     {
@@ -31,6 +31,7 @@ public sealed partial class SettingsWindow : Window
         HeicToggle.Header = Loc.T("ConvertHeic");
         DateToggle.Header = Loc.T("ByDate");
         DupToggle.Header = Loc.T("SkipDuplicates");
+        SendToToggle.Header = Loc.T("ShowInSendTo");
         RetentionBox.Header = Loc.T("Retention");
         LanguageBox.Header = Loc.T("Language");
         NetworksTitle.Text = Loc.T("Networks");
@@ -40,6 +41,7 @@ public sealed partial class SettingsWindow : Window
         ShortcutTitle.Text = Loc.T("Shortcut");
         ShortcutSteps.Text = Loc.T("ShortcutSteps");
         ShortcutCreate.Content = Loc.T("ShortcutCreate");
+        AndroidCreate.Content = Loc.T("AndroidCreate");
         LogsLink.Content = Loc.T("Logs");
         AboutTitle.Text = Loc.T("About");
         VersionText.Text = string.Format(Loc.T("Version"), AppUpdater.CurrentVersion);
@@ -52,6 +54,7 @@ public sealed partial class SettingsWindow : Window
         HeicToggle.IsOn = s.ConvertHeicToJpg;
         DateToggle.IsOn = s.OrganizeByDate;
         DupToggle.IsOn = s.SkipDuplicates;
+        SendToToggle.IsOn = s.ShowInSendToMenu;
         RetentionBox.Value = s.RetentionDays;
         LanguageBox.Items.Add(Loc.T("SystemLanguage"));
         LanguageBox.Items.Add("Türkçe");
@@ -122,6 +125,14 @@ public sealed partial class SettingsWindow : Window
         if (!_loading) StartupRegistration.IsEnabled = StartToggle.IsOn;
     }
 
+    private void SendTo_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _core.Settings.ShowInSendToMenu = SendToToggle.IsOn;
+        _core.SaveSettings();
+        App.Current.ApplySendToMenu();
+    }
+
     private void Option_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
@@ -155,16 +166,23 @@ public sealed partial class SettingsWindow : Window
 
     private void RenewPair_Click(object sender, RoutedEventArgs e) => _core.RegeneratePairingToken();
 
-    private async void ShortcutCreate_Click(object sender, RoutedEventArgs e)
+    // Aynı pencerede yeniden basmak yeni bir cihaz kaydı biriktirmesin diye anahtarlar saklanır.
+    private async void ShortcutCreate_Click(object sender, RoutedEventArgs e) =>
+        await ShowSetupAsync(() => _core.ShortcutSetupUrl(
+            _shortcutKey ??= _core.Devices.Register(Loc.T("ShortcutName"), isShortcut: true).Key));
+
+    private async void AndroidCreate_Click(object sender, RoutedEventArgs e) =>
+        await ShowSetupAsync(() => _core.AndroidSetupUrl(
+            _androidKey ??= _core.Devices.Register(Loc.T("AndroidShortcutName"), isShortcut: true).Key, "MCBShare", Loc.T("SentToPc")));
+
+    private async Task ShowSetupAsync(Func<string?> createUrl)
     {
-        if (_core.BaseUrl is null)
+        if (_core.State != ServerState.Running || _core.BaseUrl is null || createUrl() is not { } url)
         {
             ShortcutSteps.Text = Loc.T("ShortcutNeedsServer");
+            ShortcutQrFrame.Visibility = Visibility.Collapsed;
             return;
         }
-        // Aynı pencerede yeniden basmak yeni bir cihaz kaydı biriktirmesin.
-        _shortcutKey ??= _core.Devices.Register(Loc.T("ShortcutName"), isShortcut: true).Key;
-        if (_core.ShortcutSetupUrl(_shortcutKey) is not { } url) return;
         ShortcutSteps.Text = Loc.T("ShortcutSteps");
         ShortcutQr.Source = await QrImages.CreateAsync(url);
         ShortcutQrFrame.Visibility = Visibility.Visible;

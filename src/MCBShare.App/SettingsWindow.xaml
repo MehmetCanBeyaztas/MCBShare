@@ -23,6 +23,7 @@
             <ToggleSwitch x:Name="HeicToggle" Toggled="Option_Toggled" />
             <ToggleSwitch x:Name="DateToggle" Toggled="Option_Toggled" />
             <ToggleSwitch x:Name="DupToggle" Toggled="Option_Toggled" />
+            <ToggleSwitch x:Name="SendToToggle" Toggled="SendTo_Toggled" />
             <NumberBox x:Name="RetentionBox" Minimum="0" Maximum="3650" SpinButtonPlacementMode="Inline" ValueChanged="Retention_Changed" />
             <ComboBox x:Name="LanguageBox" SelectionChanged="Language_Changed" />
 
@@ -36,7 +37,10 @@
 
             <TextBlock x:Name="ShortcutTitle" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
             <TextBlock x:Name="ShortcutSteps" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-            <Button x:Name="ShortcutCreate" Click="ShortcutCreate_Click" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="ShortcutCreate" Click="ShortcutCreate_Click" />
+                <Button x:Name="AndroidCreate" Click="AndroidCreate_Click" />
+            </StackPanel>
             <Border x:Name="ShortcutQrFrame" Background="White" CornerRadius="8" Padding="10" HorizontalAlignment="Left" Visibility="Collapsed">
                 <Image x:Name="ShortcutQr" Width="220" Height="220" />
             </Border>

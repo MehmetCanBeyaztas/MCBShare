@@ -21,6 +21,7 @@ public partial class App : Application
     private (bool, int)? _trayIconState;
     private DispatcherQueueTimer? _idleWatch;
     private volatile bool _isIdle;
+    private int _preparing;
 
     public App() => InitializeComponent();
 
@@ -72,8 +73,9 @@ public partial class App : Application
             _toast.OnTransfer(update);
         });
         Core.Clipboard.TextDelivered += device => Ui.TryEnqueue(() => Panel.OnTextDelivered(device));
-        Core.Devices.Changed += () => Ui.TryEnqueue(Panel.RefreshTextTargets);
+        Core.Devices.Changed += () => Ui.TryEnqueue(Panel.OnDevicesChanged);
         Core.History.Changed += () => Ui.TryEnqueue(Panel.RefreshList);
+        Core.Shares.OfferSeen += (code, device) => Ui.TryEnqueue(() => Panel.OnOfferSeen(code, device));
         Core.Shares.ShareChanged += share => Ui.TryEnqueue(() => Panel.OnShareChanged(share));
         Core.Clipboard.TextReceived += (_, text) => Ui.TryEnqueue(() => OnPhoneText(text));
 
@@ -83,9 +85,10 @@ public partial class App : Application
         Updater = new AppUpdater(Core.Log, () => _isIdle, Quit);
         _idleWatch = Ui.CreateTimer();
         _idleWatch.Interval = TimeSpan.FromSeconds(20);
-        _idleWatch.Tick += (_, _) => _isIdle = _settings is null && Panel.IsIdle;
+        _idleWatch.Tick += (_, _) => _isIdle = _settings is null && Panel.IsIdle && _preparing == 0;
         _idleWatch.Start();
         _ = Updater.RunAsync();
+        if (Updater.IsAvailable) ApplySendToMenu();
 
         ListenForOtherInstances();
         Core.RunCleanup();
@@ -94,16 +97,41 @@ public partial class App : Application
         HandleCommandLine(commandLine);
     }
 
-    public void ShareFiles(IEnumerable<string> paths)
+    /// <summary>Klasörler önce zip'lenir; büyük klasörde bu sürebildiği için kutuda bildirilir.</summary>
+    public async Task ShareFilesAsync(IEnumerable<string> paths)
     {
+        var list = paths.ToList();
+        _preparing++;
+        _isIdle = false;
         try
         {
-            var share = Core.Shares.Create(paths);
-            Panel.ShowShare(share);
+            if (list.Any(Directory.Exists)) _toast?.ShowMessage(Loc.T("PreparingFolder"));
+            Panel.ShowShare(Core.Shares.Create(await PreparedShare.CreateAsync(list, Core.OutboxFolder)));
         }
         catch (ArgumentException)
         {
-            // Seçilen öğelerde dosya yoksa (ör. yalnızca klasör) gösterilecek bir şey de yok.
+            // Seçilen öğeler artık yoksa gösterilecek bir şey de yok.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Core.Log.Error("Folder could not be prepared", ex);
+            _toast?.ShowMessage(Loc.T("FolderFailed"));
+        }
+        finally
+        {
+            _preparing--;
+        }
+    }
+
+    public void ApplySendToMenu()
+    {
+        try
+        {
+            SendToMenu.Apply(Core.Settings.ShowInSendToMenu);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            Core.Log.Error("Send to menu could not be updated", ex);
         }
     }
 
@@ -181,7 +209,7 @@ public partial class App : Application
     private async Task SendImageAsync()
     {
         var path = await ClipboardFiles.SaveClipboardImageAsync(Core.OutboxFolder) ?? ClipboardFiles.LatestScreenshot();
-        if (path is not null) ShareFiles([path]);
+        if (path is not null) await ShareFilesAsync([path]);
     }
 
     private void OnPhoneText(string text)
@@ -196,7 +224,7 @@ public partial class App : Application
     {
         var shareIndex = Array.IndexOf(args, "--share");
         if (shareIndex >= 0)
-            ShareFiles(args.Skip(shareIndex + 1));
+            _ = ShareFilesAsync(args.Skip(shareIndex + 1));
         else if (args.Contains("--show-panel"))
             Panel.Toggle();
     }

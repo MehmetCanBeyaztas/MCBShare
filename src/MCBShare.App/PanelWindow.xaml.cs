@@ -127,6 +127,8 @@ public sealed partial class PanelWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TextTarget, Loc.T("ChoosePhone"));
         TextQrButton.Content = Loc.T("ShowTextQr");
         TextSendButton.Content = Loc.T("SendToPhone");
+        SearchBox.PlaceholderText = Loc.T("Search");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SearchBox, Loc.T("Search"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(TextButton, Loc.T("SendText"));
         ToolTipService.SetToolTip(TextButton, Loc.T("SendText"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SettingsButton, Loc.T("Settings"));
@@ -218,9 +220,16 @@ public sealed partial class PanelWindow : Window
         TransfersChanged?.Invoke();
     }
 
-    private void UpdateEmptyText() =>
-        EmptyText.Visibility = _rowCount == 0 && _transfers.Count == 0 && FileList.Visibility == Visibility.Visible
-            ? Visibility.Visible : Visibility.Collapsed;
+    private void UpdateEmptyText()
+    {
+        var listing = FileList.Visibility == Visibility.Visible;
+        var searching = SearchBox.Text.Length > 0;
+        EmptyText.Text = Loc.T(searching ? "NothingFound" : "Empty");
+        EmptyText.Visibility = _rowCount == 0 && (searching || _transfers.Count == 0) && listing ? Visibility.Visible : Visibility.Collapsed;
+        SearchBox.Visibility = listing && (_rowCount > 0 || searching) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshList();
 
     public void Toggle()
     {
@@ -249,7 +258,7 @@ public sealed partial class PanelWindow : Window
     public void RefreshList()
     {
         if (!IsOpen) return;
-        var rows = _core.History.Recent().Select(i => new FileRow(i)).ToList();
+        var rows = _core.History.Search(SearchBox.Text).Select(i => new FileRow(i)).ToList();
         FileList.ItemsSource = rows;
         _rowCount = rows.Count;
         UpdateEmptyText();
@@ -265,6 +274,7 @@ public sealed partial class PanelWindow : Window
         QrTitle.Text = share.Files.Count == 1 ? share.Files[0].Name : string.Format(Loc.T("FilesCount"), share.Files.Count);
         QrButton.Content = Loc.T("Cancel");
         ShowQrView();
+        RefreshShareSend();
         UpdateShareStatus(share);
         _countdown.Start();
         UpdateCountdown();
@@ -293,6 +303,49 @@ public sealed partial class PanelWindow : Window
                 HidePanel();
             }
         }
+    }
+
+    public void OnDevicesChanged()
+    {
+        RefreshTextTargets();
+        RefreshShareSend();
+    }
+
+    public void OnOfferSeen(string code, string deviceName)
+    {
+        if (code == _activeShare && _core.Shares.Get(code)?.State == ShareState.WaitingForPhone)
+            QrStatus.Text = string.Format(Loc.T("ShareSeen"), deviceName);
+    }
+
+    private void RefreshShareSend()
+    {
+        var phones = PhonesByLastSeen();
+        ShareSendButton.Visibility = _activeShare is not null && phones.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShareSendButton.Content = phones.Count == 1 ? string.Format(Loc.T("SendToNamed"), phones[0].Name) : Loc.T("SendToPhone");
+    }
+
+    private void ShareSend_Click(object sender, RoutedEventArgs e)
+    {
+        var phones = PhonesByLastSeen();
+        if (phones.Count == 1)
+        {
+            OfferShareTo(phones[0]);
+            return;
+        }
+        var menu = new MenuFlyout();
+        foreach (var phone in phones)
+        {
+            var item = new MenuFlyoutItem { Text = PhoneLabel(phone) };
+            item.Click += (_, _) => OfferShareTo(phone);
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(ShareSendButton);
+    }
+
+    private void OfferShareTo(Device phone)
+    {
+        if (_activeShare is { } code && _core.Shares.OfferTo(code, phone.Id))
+            QrStatus.Text = string.Format(Loc.T("ShareWaiting"), phone.Name);
     }
 
     private void UpdateShareStatus(ShareSnapshot share)
@@ -329,13 +382,14 @@ public sealed partial class PanelWindow : Window
         QrView.Visibility = Visibility.Collapsed;
         TextView.Visibility = Visibility.Collapsed;
         FileList.Visibility = Visibility.Visible;
+        SearchBox.Text = "";
         UpdateEmptyText();
     }
 
     private void ShowTextView()
     {
         FileList.Visibility = Visibility.Collapsed;
-        EmptyText.Visibility = Visibility.Collapsed;
+        UpdateEmptyText();
         QrView.Visibility = Visibility.Collapsed;
         TextView.Visibility = Visibility.Visible;
         RefreshTextTargets();
@@ -344,10 +398,14 @@ public sealed partial class PanelWindow : Window
 
     private IEnumerable<Device> TextDevices => _core.Devices.Devices.Where(d => !d.IsShortcut);
 
+    private List<Device> PhonesByLastSeen() => TextDevices.OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt).ToList();
+
+    private static string PhoneLabel(Device phone) => $"{phone.Name} · {Formats.Ago(phone.LastSeenAt ?? phone.RegisteredAt)}";
+
     /// <summary>Birden çok telefon varken metin, kullanıcı seçmeden hiçbirine gitmez.</summary>
     public void RefreshTextTargets()
     {
-        var devices = TextDevices.OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt).ToList();
+        var devices = PhonesByLastSeen();
         if (devices.All(d => d.Id != _textTargetId)) _textTargetId = null;
         if (devices.Count == 1) _textTargetId = devices[0].Id;
 
@@ -355,7 +413,7 @@ public sealed partial class PanelWindow : Window
         TextTarget.Items.Clear();
         foreach (var device in devices)
         {
-            var item = new ComboBoxItem { Content = $"{device.Name} · {Formats.Ago(device.LastSeenAt ?? device.RegisteredAt)}", Tag = device.Id };
+            var item = new ComboBoxItem { Content = PhoneLabel(device), Tag = device.Id };
             TextTarget.Items.Add(item);
             if (device.Id == chosen) TextTarget.SelectedItem = item;
         }
@@ -430,7 +488,8 @@ public sealed partial class PanelWindow : Window
     private void ShowQrView()
     {
         FileList.Visibility = Visibility.Collapsed;
-        EmptyText.Visibility = Visibility.Collapsed;
+        UpdateEmptyText();
+        ShareSendButton.Visibility = Visibility.Collapsed;
         TextView.Visibility = Visibility.Collapsed;
         QrView.Visibility = Visibility.Visible;
         QrCountdown.Text = "";
@@ -633,8 +692,8 @@ public sealed partial class PanelWindow : Window
         _dragOverPanel = false;
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var items = await e.DataView.GetStorageItemsAsync();
-        App.Current.ShareFiles(items.OfType<StorageFile>().Select(f => f.Path));
-        // Yalnızca klasör bırakıldıysa paylaşım başlamaz; odaksız panel açık kalmamalı.
+        _ = App.Current.ShareFilesAsync(items.Select(i => i.Path).Where(p => p.Length > 0));
+        // Klasör bırakıldıysa paylaşım zip hazır olunca açılır; o ana dek odaksız panel açık kalmamalı.
         if (!_pinned) HidePanel();
     }
 }

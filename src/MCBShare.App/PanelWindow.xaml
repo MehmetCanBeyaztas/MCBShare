@@ -46,7 +46,12 @@
         </StackPanel>
 
         <Grid Grid.Row="2">
-            <ListView x:Name="FileList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="FileList_ItemClick"
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBox x:Name="SearchBox" Margin="16,0,16,6" IsSpellCheckEnabled="False" TextChanged="SearchBox_TextChanged" />
+            <ListView x:Name="FileList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="FileList_ItemClick"
                       CanDragItems="True" DragItemsStarting="FileList_DragItemsStarting" Padding="4,0">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="local:FileRow">
@@ -70,10 +75,10 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32" Opacity="0.7"
+            <TextBlock x:Name="EmptyText" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="32" Opacity="0.7"
                        TextAlignment="Center" TextWrapping="Wrap" FontSize="13" />
 
-            <Grid x:Name="TextView" Visibility="Collapsed" Padding="16,4,16,8" RowSpacing="10">
+            <Grid x:Name="TextView" Grid.RowSpan="2" Visibility="Collapsed" Padding="16,4,16,8" RowSpacing="10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -99,14 +104,15 @@
                 </Grid>
             </Grid>
 
-            <StackPanel x:Name="QrView" Visibility="Collapsed" VerticalAlignment="Center" Spacing="12" Padding="24,0">
+            <StackPanel x:Name="QrView" Grid.RowSpan="2" Visibility="Collapsed" VerticalAlignment="Center" Spacing="8" Padding="24,0">
                 <Border Background="White" CornerRadius="8" Padding="10" HorizontalAlignment="Center">
-                    <Image x:Name="QrImage" Width="220" Height="220" />
+                    <Image x:Name="QrImage" Width="190" Height="190" />
                 </Border>
                 <TextBlock x:Name="QrTitle" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="QrStatus" HorizontalAlignment="Center" FontSize="12" Opacity="0.75" TextAlignment="Center" TextWrapping="Wrap" />
                 <ProgressBar x:Name="QrProgress" Maximum="1" Visibility="Collapsed" />
                 <TextBlock x:Name="QrCountdown" HorizontalAlignment="Center" FontSize="11" Opacity="0.6" />
+                <Button x:Name="ShareSendButton" HorizontalAlignment="Stretch" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" Click="ShareSend_Click" />
                 <Button x:Name="QrButton" HorizontalAlignment="Center" Click="QrButton_Click" />
             </StackPanel>
         </Grid>

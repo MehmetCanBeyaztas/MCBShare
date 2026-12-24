@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
 
 namespace MCBShare.Core;
 
@@ -59,6 +61,7 @@ public sealed class MCBShareCore : IAsyncDisposable
         Clipboard = new ClipboardExchange(options.Time, Log);
         OutboxFolder = Path.Combine(options.DataFolder, "outbox");
         _limiter = new AttemptLimiter(options.Time);
+        AndroidSetup = new AndroidSetup(options.Time);
         options.Network.Changed += OnNetworkChanged;
     }
 
@@ -70,6 +73,7 @@ public sealed class MCBShareCore : IAsyncDisposable
     public ShareService Shares { get; }
     public ClipboardExchange Clipboard { get; }
     public string OutboxFolder { get; }
+    internal AndroidSetup AndroidSetup { get; }
     public ServerState State { get; private set; } = ServerState.Stopped;
     public string? CurrentNetworkName => _options.Network.CurrentNetworkName;
     public bool IsCurrentNetworkTrusted =>
@@ -86,7 +90,14 @@ public sealed class MCBShareCore : IAsyncDisposable
     public string? PairingUrl => BaseUrl is { } url ? $"{url}/#pair={Settings.PairingToken}" : null;
 
     /// <summary>Anahtar adresin # kısmındadır; sunucuya ve kayıtlara gitmez.</summary>
-    public string? ShortcutSetupUrl(string key) => BaseUrl is { } url ? $"{url}/shortcut#key={Uri.EscapeDataString(key)}" : null;
+    public string? ShortcutSetupUrl(string key) => BaseUrl is { } url
+        ? $"{url}/shortcut#key={Uri.EscapeDataString(key)}{(NetworkAddresses.LocalName is { } name ? "&name=" + name : "")}"
+        : null;
+
+    /// <summary>Android kurulum sayfası. HTTP Shortcuts ayarı kendisi indirdiği için adreste anahtar yerine kısa ömürlü kod vardır.</summary>
+    public string? AndroidSetupUrl(string key, string shortcutName, string sentMessage) => BaseUrl is { } url
+        ? $"{url}/android#code={AndroidSetup.Create(key, shortcutName, sentMessage)}{(NetworkAddresses.LocalName is { } name ? "&name=" + name : "")}"
+        : null;
 
     public string? ShareUrl(string code) => BaseUrl is { } url ? $"{url}/d/{code}" : null;
 
@@ -142,6 +153,7 @@ public sealed class MCBShareCore : IAsyncDisposable
     {
         History.Prune(Settings.RetentionDays);
         Uploads.CleanStaleParts(TimeSpan.FromDays(7));
+        PreparedShare.DeleteLeftovers(OutboxFolder, _options.Time.GetUtcNow().UtcDateTime.AddDays(-1));
         if (Settings.RetentionDays > 0 && System.IO.Directory.Exists(OutboxFolder))
         {
             var limit = _options.Time.GetUtcNow().UtcDateTime.AddDays(-Settings.RetentionDays);
@@ -226,6 +238,16 @@ public sealed class MCBShareCore : IAsyncDisposable
 
 public static class NetworkAddresses
 {
+    /// <summary>
+    /// Bilgisayarın yerel ağdaki adı, ör. "masam.local". Windows bu ada mDNS ile kendisi yanıt verir; IP değişse de ad aynı kalır.
+    /// Her telefon bu adı çözemez, bu yüzden sayfalar kullanmadan önce dener.
+    /// </summary>
+    public static string? LocalName { get; } = ToLocalName(Dns.GetHostName());
+
+    internal static string? ToLocalName(string hostName) =>
+        hostName.Length is > 0 and <= 63 && hostName.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+            ? hostName.ToLowerInvariant() + ".local" : null;
+
     /// <summary>Varsayılan ağ geçidi olan gerçek bağdaştırıcının IPv4 adresi. VPN ve sanal kartlar elenir.</summary>
     public static IPAddress? FindLanAddress()
     {
@@ -312,6 +334,15 @@ internal static class Endpoints
 
         app.MapGet("/", () => WebAsset("index.html", "text/html; charset=utf-8"));
         app.MapGet("/shortcut", () => WebAsset("shortcut.html", "text/html; charset=utf-8"));
+        app.MapGet("/android", () => WebAsset("android.html", "text/html; charset=utf-8"));
+        app.MapGet("/net.js", () => WebAsset("net.js", "text/javascript; charset=utf-8"));
+        app.MapGet("/android/{code}", (HttpContext ctx, string code) =>
+        {
+            if (core.AndroidSetup.BuildImport(code, ctx.Request.Host.Value ?? "") is { } import)
+                return Results.Json(import);
+            limiter.RecordFailure(Ip(ctx));
+            return Failure(410, "expired", "Setup code has expired");
+        });
         app.MapGet("/manifest.webmanifest", () => WebAsset("manifest.webmanifest", "application/manifest+json"));
         app.MapGet("/icon.svg", () => WebAsset("icon.svg", "image/svg+xml"));
 
@@ -325,7 +356,7 @@ internal static class Endpoints
             }
             var (device, key) = core.Devices.Register(body.Name ?? "");
             core.Log.Info($"Device registered: {device.Name}");
-            return Results.Json(new { deviceId = device.Id, name = device.Name, key });
+            return Results.Json(new { deviceId = device.Id, name = device.Name, key, host = NetworkAddresses.LocalName });
         });
 
         app.MapGet("/api/me", (HttpContext ctx) =>
@@ -337,6 +368,8 @@ internal static class Endpoints
         app.MapPost("/upload", async (HttpContext ctx) =>
         {
             var device = Authenticate(ctx, core, limiter);
+            if (MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var type) && type.MediaType == "multipart/form-data")
+                return await ReceiveFormAsync(ctx, core, device, type);
             var q = ctx.Request.Query;
             string? headerName = ctx.Request.Headers["X-MCB-Filename"];
             var name = q["name"].FirstOrDefault()
@@ -385,6 +418,19 @@ internal static class Endpoints
             return Results.Json(new { text, at = at?.ToUnixTimeMilliseconds() });
         });
 
+        app.MapGet("/api/shares", (HttpContext ctx) =>
+        {
+            var device = Authenticate(ctx, core, limiter);
+            return Results.Json(new
+            {
+                shares = core.Shares.OffersFor(device.Id, device.Name).Select(s => new
+                {
+                    code = s.Code,
+                    files = s.Files.Select(f => new { name = f.Name, size = f.Size }),
+                }),
+            });
+        });
+
         app.MapPost("/api/clientlog", async (HttpContext ctx) =>
         {
             var device = Authenticate(ctx, core, limiter);
@@ -408,6 +454,27 @@ internal static class Endpoints
 
         app.MapGet("/d/{code}/{index:int}", (HttpContext ctx, string code, int index) =>
             core.Shares.Get(code) is null ? DeadShare(ctx, limiter) : Download(core, code, index));
+    }
+
+    /// <summary>Form olarak gelen dosyalar (Android'de HTTP Shortcuts). Dosyalar sırayla alınır; biri bozulursa öncekiler kalır.</summary>
+    private static async Task<IResult> ReceiveFormAsync(HttpContext ctx, MCBShareCore core, Device device, MediaTypeHeaderValue type)
+    {
+        var boundary = HeaderUtilities.RemoveQuotes(type.Boundary).Value;
+        if (string.IsNullOrEmpty(boundary))
+            throw new ApiException(400, "bad_request", "boundary is required");
+
+        var reader = new MultipartReader(boundary, ctx.Request.Body);
+        var names = new List<string?>();
+        while (await reader.ReadNextSectionAsync(ctx.RequestAborted) is { } section)
+        {
+            if (section.GetContentDispositionHeader() is not { } header) continue;
+            var name = header.FileNameStar.HasValue ? header.FileNameStar.Value : HeaderUtilities.RemoveQuotes(header.FileName).Value;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var result = await core.Uploads.ReceiveAsync(device, new UploadRequest(name), section.Body, null, ctx.RequestAborted);
+            names.Add(result.Name);
+        }
+        if (names.Count == 0) throw new ApiException(400, "bad_request", "No file in form");
+        return Results.Json(new { complete = true, names });
     }
 
     private static IResult Download(MCBShareCore core, string code, int index)

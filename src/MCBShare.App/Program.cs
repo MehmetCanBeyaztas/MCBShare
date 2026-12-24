@@ -9,7 +9,9 @@ public static class Program
     public static void Main()
     {
         // Kurulum ve güncelleme kancaları pencere açılmadan çalışmalı; gerekirse süreç burada biter.
-        VelopackApp.Build().Run();
+        VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ => SendToMenu.Apply(false))
+            .Run();
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Microsoft.UI.Xaml.Application.Start(_ =>

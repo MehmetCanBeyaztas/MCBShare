@@ -25,38 +25,40 @@ button,a.btn{display:block;box-sizing:border-box;text-align:center;text-decorati
 </head>
 <body>
 <main id="page"></main>
+<script src="/net.js"></script>
 <script>
 const tr = (navigator.language || '').toLowerCase().startsWith('tr');
 // Paylaşılan kısayolun iCloud bağlantısı. Ekleyen kişiye adres ve anahtar sorulur; içinde kimsenin bilgisi yoktur.
 const SHORTCUT_LINK = 'https://www.icloud.com/shortcuts/2e15d180d89148a88c439cbc70dd55e5';
 
 const T = tr ? {
+  ip: 'PC\'nin adresi değişirse kısayolu düzenleyip en üstteki ilk <b>Metin</b> kutusuna yeni adresi yazın.',
   title: 'iOS Kısayolu kurulumu',
   sub: 'Kısayol, iPhone\'un Paylaş menüsünden bu PC\'ye dosya gönderir. Bu sayfayı açık tutun; adımlar arasında Kısayollar ile buraya gidip geleceksiniz.',
-  noKey: 'Bu sayfada anahtar yok. PC\'de Ayarlar > iOS Kısayolu bölümündeki QR\'ı okutun.',
+  noKey: 'Bu sayfada anahtar yok. PC\'de Ayarlar > Paylaş menüsü kurulumu bölümündeki QR\'ı okutun.',
   copy: 'Kopyala', copied: 'Kopyalandı ✓', manual: 'Seçildi, Kopyala\'ya dokunun', add: 'Kısayolu ekle',
   steps: [
     ['Adresi kopyalayın', ['Önce bu PC\'nin adresini kopyalayın:'], 'host'],
     ['Kısayolu ekleyin', ['Aşağıdaki düğmeye dokunun; Kısayollar açılır. <b>Kestirmeyi Ayarla</b> ekranındaki ilk soru <b>Pc adresi nedir?</b> olur: kutuya basılı tutup <b>Yapıştır</b>\'ı seçin.'], 'link'],
     ['Anahtarı kopyalayın', ['Safari\'ye, bu sayfaya dönün ve anahtarı kopyalayın:'], 'key', 'Kısayollar\'a dönüp <b>Anahtar nedir?</b> sorusuna yapıştırın, sonra kısayolu ekleyin.'],
-    ['Deneyin', ['Fotoğraflar\'da bir fotoğraf açın, <b>Paylaş</b>\'a dokunun ve listeden <b>MCBShare</b>\'i seçin. Ağ izni sorulursa <b>Her Zaman İzin Ver</b>\'i seçin. Fotoğraf PC\'ye gelmeli.', 'PC ile telefon aynı Wi-Fi\'de olmalı. PC\'nin adresi değişirse kısayolu düzenleyip en üstteki ilk <b>Metin</b> kutusuna yeni adresi yazın.']],
+    ['Deneyin', ['Fotoğraflar\'da bir fotoğraf açın, <b>Paylaş</b>\'a dokunun ve listeden <b>MCBShare</b>\'i seçin. Ağ izni sorulursa <b>Her Zaman İzin Ver</b>\'i seçin. Fotoğraf PC\'ye gelmeli.', 'PC ile telefon aynı Wi-Fi\'de olmalı.']],
   ]
 } : {
+  ip: 'If the PC\'s address changes, edit the Shortcut and type the new address into the first <b>Text</b> box at the top.',
   title: 'iOS Shortcut setup',
   sub: 'The Shortcut sends files to this PC from the iPhone Share menu. Keep this page open; you\'ll switch between Shortcuts and this page.',
-  noKey: 'This page has no key. Scan the QR code in Settings > iOS Shortcut on your PC.',
+  noKey: 'This page has no key. Scan the QR code in Settings > Share menu setup on your PC.',
   copy: 'Copy', copied: 'Copied ✓', manual: 'Selected, tap Copy', add: 'Add the Shortcut',
   steps: [
     ['Copy the address', ['First copy this PC\'s address:'], 'host'],
     ['Add the Shortcut', ['Tap the button below; Shortcuts opens. The first question is <b>Pc adresi nedir?</b> (the PC\'s address): touch and hold the box and choose <b>Paste</b>.'], 'link'],
     ['Copy the key', ['Go back to this page in Safari and copy the key:'], 'key', 'Return to Shortcuts, paste it into <b>Anahtar nedir?</b> (the key), then add the Shortcut.'],
-    ['Try it', ['Open a photo in Photos, tap <b>Share</b> and pick <b>MCBShare</b>. If asked for network access, choose <b>Always Allow</b>. The photo should reach your PC.', 'The PC and phone must be on the same Wi-Fi. If the PC\'s address changes, edit the Shortcut and type the new address into the first <b>Text</b> box at the top.']],
+    ['Try it', ['Open a photo in Photos, tap <b>Share</b> and pick <b>MCBShare</b>. If asked for network access, choose <b>Always Allow</b>. The photo should reach your PC.', 'The PC and phone must be on the same Wi-Fi.']],
   ]
 };
 
-const key = new URLSearchParams(location.hash.slice(1)).get('key');
-// Kısayol "http://" ekler; kullanıcıya yalnızca adres:port kalır.
-const values = { host: location.host, key };
+const params = new URLSearchParams(location.hash.slice(1));
+const key = params.get('key');
 const page = document.getElementById('page');
 document.documentElement.lang = tr ? 'tr' : 'en';
 
@@ -90,11 +92,14 @@ function copyField(parent, value) {
   };
 }
 
-add(page, 'h1').textContent = T.title;
-if (!key) {
-  add(page, 'p', '', 'bad').textContent = T.noKey;
-} else {
+async function render() {
+  add(page, 'h1').textContent = T.title;
+  if (!key) { add(page, 'p', '', 'bad').textContent = T.noKey; return; }
   add(page, 'p', '', 'sub').textContent = T.sub;
+  // Kısayol "http://" ekler; kullanıcıya yalnızca adres:port kalır.
+  const values = { host: await bestHost(params.get('name')), key };
+  // Ad kullanılıyorsa IP değişikliği kısayolu bozmaz, uyarı gerekmez.
+  if (/^[\d.:]+$/.test(values.host)) T.steps.at(-1)[1].push(T.ip);
   T.steps.forEach(([title, lines, ...rest], i) => {
     const card = add(page, 'section', '', 'step');
     add(card, 'h2').textContent = `${i + 1}. ${title}`;
@@ -110,6 +115,7 @@ if (!key) {
     });
   });
 }
+render();
 </script>
 </body>
 </html>
